@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type config struct {
 	ExportDDLFile   string
 	ExportDataFile  string
 	ExportDataRows  int
+	ReportCSVFile   string
 	ReportMDFile    string
 	Workers         int
 	BatchSize       int
@@ -77,6 +79,7 @@ type copier struct {
 type yamlConfig struct {
 	SourceDSN      string            `yaml:"source"`
 	TargetDSN      string            `yaml:"target"`
+	ReportCSVFile  *string           `yaml:"report-csv"`
 	ReportMDFile   *string           `yaml:"report-md"`
 	Workers        *int              `yaml:"workers"`
 	BatchSize      *int              `yaml:"batch-size"`
@@ -120,6 +123,7 @@ func runConfigCLI(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", defaultConfigPath, "path to YAML config file")
+	csvPath := fs.String("report-csv", "", "export copied row counts by table")
 	targetConfirmed := fs.Bool("yes", false, "confirm a non-local target without prompting")
 	configureUsage(fs, "mssql-copier run")
 	if err := fs.Parse(args); err != nil {
@@ -135,6 +139,9 @@ func runConfigCLI(args []string, stderr io.Writer) error {
 	cfg, err := configFromYAML(*configPath, true)
 	if err != nil {
 		return err
+	}
+	if *csvPath != "" {
+		cfg.ReportCSVFile = *csvPath
 	}
 	cfg.TargetConfirmed = *targetConfirmed
 	return executeConfig(cfg)
@@ -410,6 +417,9 @@ func (yamlCfg yamlConfig) applyTo(cfg *config) {
 	if yamlCfg.BatchSize != nil {
 		cfg.BatchSize = *yamlCfg.BatchSize
 	}
+	if yamlCfg.ReportCSVFile != nil {
+		cfg.ReportCSVFile = strings.TrimSpace(*yamlCfg.ReportCSVFile)
+	}
 	if yamlCfg.ReportMDFile != nil {
 		cfg.ReportMDFile = strings.TrimSpace(*yamlCfg.ReportMDFile)
 	}
@@ -572,6 +582,24 @@ func validateCopyTargetDatabase(targetDSN string) error {
 func (cfg config) validate() error {
 	if cfg.requiresTarget() && sameSourceAndTargetDatabase(cfg.SourceDSN, cfg.TargetDSN) {
 		return fmt.Errorf("source and target DSNs must not refer to the same database")
+	}
+	if cfg.ReportCSVFile != "" {
+		if cfg.Plan || cfg.ExportDDLFile != "" || cfg.ExportDataFile != "" {
+			return fmt.Errorf("report-csv requires a copy run")
+		}
+		if cfg.ReportMDFile != "" {
+			a, err := filepath.Abs(cfg.ReportCSVFile)
+			if err != nil {
+				return err
+			}
+			b, err := filepath.Abs(cfg.ReportMDFile)
+			if err != nil {
+				return err
+			}
+			if strings.EqualFold(a, b) {
+				return fmt.Errorf("CSV and Markdown reports require distinct files")
+			}
+		}
 	}
 	if cfg.ReportMDFile != "" && cfg.Plan {
 		return fmt.Errorf("-report-md cannot be combined with -plan")
@@ -875,6 +903,9 @@ func (c *copier) run(ctx context.Context) error {
 		return err
 	}
 	c.logSkippedIndexSummary()
+	if err := c.reportCopyResults(); err != nil {
+		return err
+	}
 	if err := c.writeMarkdownReport(time.Since(start)); err != nil {
 		return err
 	}

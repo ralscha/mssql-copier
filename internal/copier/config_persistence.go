@@ -13,6 +13,7 @@ import (
 type persistedYAMLConfig struct {
 	SourceDSN      string                 `yaml:"source,omitempty"`
 	TargetDSN      string                 `yaml:"target,omitempty"`
+	ReportCSVFile  string                 `yaml:"report-csv,omitempty"`
 	ReportMDFile   string                 `yaml:"report-md,omitempty"`
 	Workers        int                    `yaml:"workers,omitempty"`
 	BatchSize      int                    `yaml:"batch-size,omitempty"`
@@ -62,6 +63,7 @@ func persistedConfigFromConfig(cfg config) persistedYAMLConfig {
 		SourceDSN:      stripDSNPassword(strings.TrimSpace(cfg.SourceDSN)),
 		TargetDSN:      stripDSNPassword(strings.TrimSpace(cfg.TargetDSN)),
 		ReportMDFile:   strings.TrimSpace(cfg.ReportMDFile),
+		ReportCSVFile:  strings.TrimSpace(cfg.ReportCSVFile),
 		Workers:        max(1, cfg.Workers),
 		BatchSize:      max(1, cfg.BatchSize),
 		Verbose:        cfg.Verbose,

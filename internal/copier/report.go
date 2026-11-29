@@ -1,10 +1,13 @@
 package copier
 
 import (
+	"encoding/csv"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +58,7 @@ func (r *copyReport) record(table tableMeta, rowsCopied int64, duration time.Dur
 		CopyableColumns:    len(table.CopyColumns),
 		TotalColumns:       len(table.Columns),
 		Mode:               mode,
-		Duration:           duration.Round(time.Millisecond),
+		Duration:           duration,
 		HasIdentity:        table.HasIdentity,
 		NoCopyableColumns:  len(table.CopyColumns) == 0,
 		BulkFallbackReason: table.BulkReason,
@@ -72,6 +75,46 @@ func (r *copyReport) recordSkippedIndex(table tableMeta, index indexMeta, err er
 		SQL:   table.IndexSQL(index),
 		Error: err.Error(),
 	})
+}
+
+func (c *copier) reportCopyResults() error {
+	tables := c.report.snapshot(c.dataTables())
+	copied := make([]tableCopyReport, 0, len(tables))
+	for _, t := range tables {
+		if t.Mode == "bulk" || t.Mode == "row-insert" {
+			copied = append(copied, t)
+		}
+	}
+	sort.SliceStable(copied, func(i, j int) bool { return copied[i].Duration > copied[j].Duration })
+	for i, t := range copied[:min(5, len(copied))] {
+		log.Printf("slowest table %d: %s (%s)", i+1, t.Table, t.Duration.Round(time.Millisecond))
+	}
+	path := c.cfg.ReportCSVFile
+	if path == "" {
+		return nil
+	}
+	if err := ensureOutputDirectory(path, "CSV output"); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".rows-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	w := csv.NewWriter(f)
+	records := [][]string{{"table", "rows_copied"}}
+	for _, t := range copied {
+		records = append(records, []string{t.Table, strconv.FormatInt(t.RowsCopied, 10)})
+	}
+	err = w.WriteAll(records)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func (c *copier) writeMarkdownReport(runDuration time.Duration) error {
