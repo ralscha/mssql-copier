@@ -40,18 +40,18 @@ func writeFileAtomically(path string, write func(io.Writer) error) error {
 	}
 	file, err := os.CreateTemp(tempDir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create temporary data export file: %w", err)
+		return fmt.Errorf("create temporary output file: %w", err)
 	}
 	tempPath := file.Name()
 	closed := false
 	committed := false
 	defer func() {
 		if !closed {
-			closeAndLog(file, "temporary data export file")
+			closeAndLog(file, "temporary output file")
 		}
 		if !committed {
 			if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) {
-				log.Printf("remove temporary data export file %s: %v", tempPath, err)
+				log.Printf("remove temporary output file %s: %v", tempPath, err)
 			}
 		}
 	}()
@@ -61,18 +61,18 @@ func writeFileAtomically(path string, write func(io.Writer) error) error {
 		return err
 	}
 	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("flush data export file: %w", err)
+		return fmt.Errorf("flush output file: %w", err)
 	}
 	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync data export file: %w", err)
+		return fmt.Errorf("sync output file: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		closed = true
-		return fmt.Errorf("close data export file: %w", err)
+		return fmt.Errorf("close output file: %w", err)
 	}
 	closed = true
 	if err := os.Rename(tempPath, path); err != nil {
-		return fmt.Errorf("replace data export file: %w", err)
+		return fmt.Errorf("replace output file: %w", err)
 	}
 	committed = true
 	return nil

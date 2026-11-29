@@ -3,9 +3,9 @@ package copier
 import (
 	"encoding/csv"
 	"fmt"
+	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,25 +96,19 @@ func (c *copier) reportCopyResults() error {
 	if err := ensureOutputDirectory(path, "CSV output"); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".rows-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	w := csv.NewWriter(f)
-	records := [][]string{{"table", "rows_copied"}}
-	for _, t := range copied {
-		records = append(records, []string{t.Table, strconv.FormatInt(t.RowsCopied, 10)})
-	}
-	err = w.WriteAll(records)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return writeFileAtomically(path, func(output io.Writer) error {
+		w := csv.NewWriter(output)
+		if err := w.Write([]string{"table", "rows_copied"}); err != nil {
+			return err
+		}
+		for _, t := range copied {
+			if err := w.Write([]string{t.Table, strconv.FormatInt(t.RowsCopied, 10)}); err != nil {
+				return err
+			}
+		}
+		w.Flush()
+		return w.Error()
+	})
 }
 
 func (c *copier) writeMarkdownReport(runDuration time.Duration) error {
